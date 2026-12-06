@@ -2,8 +2,10 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { firstValueFrom } from 'rxjs';
 
 import { trazoQr } from '../../shared/codigo-qr.component';
+import { DescargasService } from '../../shared/descargas.service';
 import { ImpresionService } from '../../shared/impresion.service';
 import { EntornoDePrueba, configurarEntorno } from '../../testing/entorno';
+import { leerZip, simularLienzo } from '../../testing/lienzo';
 import { InventarioApi } from '../inventario/inventario.api';
 import { EtiquetasPage, MAXIMO_DE_COPIAS, filtrarVariantes, unidadesDe } from './etiquetas.page';
 
@@ -132,6 +134,63 @@ describe('EtiquetasPage', () => {
     pagina.imprimirVisibles();
 
     expect(skusImpresos()).toEqual(['RS-0001', 'RS-0002', 'RS-0007', 'RS-0008']);
+  });
+
+  describe('descarga en JPG', () => {
+    let guardar: ReturnType<typeof vi.spyOn>;
+    let dibujo: ReturnType<typeof simularLienzo>;
+
+    beforeEach(() => {
+      dibujo = simularLienzo();
+      guardar = vi.spyOn(TestBed.inject(DescargasService), 'guardar').mockResolvedValue(undefined);
+    });
+
+    it('descarga la etiqueta de la prenda elegida como JPG, con su SKU, producto, talla y color', async () => {
+      await pagina.cargar();
+      pagina.skuElegido.set('RS-0007');
+
+      await pagina.descargarElegida();
+
+      const [archivo, nombre] = guardar.mock.calls[0] as [Blob, string];
+      expect(nombre).toBe('RS-0007.jpg');
+      expect(archivo.type).toBe('image/jpeg');
+      expect(dibujo.textos).toEqual(['RS-0007', 'Polera Eddie', 'Talla M · Negro']);
+      expect(pagina.descargando()).toBe(false);
+    });
+
+    it('descarga todas las etiquetas visibles juntas en un ZIP, un JPG por SKU', async () => {
+      await pagina.cargar();
+      pagina.filtro.set('polera');
+
+      await pagina.descargarVisibles();
+
+      const [zip, nombre] = guardar.mock.calls[0] as [Blob, string];
+      expect(nombre).toBe('etiquetas-prendas.zip');
+      expect((await leerZip(zip)).map((archivo) => archivo.nombre)).toEqual(pagina.visibles().map((v) => `${v.sku}.jpg`));
+      expect(pagina.visibles().length).toBeGreaterThan(1);
+    });
+
+    it('con una sola prenda visible baja su JPG, sin ZIP', async () => {
+      await pagina.cargar();
+      pagina.filtro.set('RS-0003');
+
+      await pagina.descargarVisibles();
+
+      expect(guardar.mock.calls[0]![1]).toBe('RS-0003.jpg');
+    });
+
+    it('cerrar el menú de compartir no es un error, pero una falla sí se informa', async () => {
+      await pagina.cargar();
+      pagina.skuElegido.set('RS-0001');
+
+      guardar.mockRejectedValueOnce(new DOMException('cancelado', 'AbortError'));
+      await pagina.descargarElegida();
+      expect(pagina.mensaje()).toBeNull();
+
+      guardar.mockRejectedValueOnce(new Error('Sin espacio en el teléfono.'));
+      await pagina.descargarElegida();
+      expect(pagina.mensaje()).toBe('Sin espacio en el teléfono.');
+    });
   });
 
   it('informa la falla de conexión al cargar', async () => {

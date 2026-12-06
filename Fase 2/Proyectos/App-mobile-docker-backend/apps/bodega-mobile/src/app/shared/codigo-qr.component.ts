@@ -2,28 +2,36 @@ import { Component, computed, input } from '@angular/core';
 import qrcode from 'qrcode-generator';
 
 /** Módulos en blanco alrededor del código; sin ese margen los lectores no lo detectan. */
-const MARGEN = 3;
+export const MARGEN_QR = 3;
+
+/**
+ * Módulos de un código QR, fila por fila: `true` los oscuros. No incluye el margen.
+ * Tipo 0: el tamaño mínimo que alcance. Nivel M: tolera hasta 15% de daño, suficiente
+ * para una etiqueta pegada en una prenda o una repisa.
+ */
+export function modulosQr(texto: string): boolean[][] {
+  const qr = qrcode(0, 'M');
+  qr.addData(texto);
+  qr.make();
+  const lado = qr.getModuleCount();
+  return Array.from({ length: lado }, (_, fila) => Array.from({ length: lado }, (_, columna) => qr.isDark(fila, columna)));
+}
 
 /**
  * Trazo SVG de un código QR: un cuadrado por cada módulo oscuro. Devuelve también el
  * lado total, en módulos, con el margen incluido.
  */
 export function trazoQr(texto: string): { lado: number; trazo: string } {
-  // Tipo 0: el tamaño mínimo que alcance. Nivel M: tolera hasta 15% de daño, suficiente
-  // para una etiqueta pegada en una repisa.
-  const qr = qrcode(0, 'M');
-  qr.addData(texto);
-  qr.make();
-  const modulos = qr.getModuleCount();
+  const modulos = modulosQr(texto);
   const cuadrados: string[] = [];
-  for (let fila = 0; fila < modulos; fila++) {
-    for (let columna = 0; columna < modulos; columna++) {
-      if (qr.isDark(fila, columna)) {
-        cuadrados.push(`M${columna + MARGEN},${fila + MARGEN}h1v1h-1z`);
+  modulos.forEach((fila, y) =>
+    fila.forEach((oscuro, x) => {
+      if (oscuro) {
+        cuadrados.push(`M${x + MARGEN_QR},${y + MARGEN_QR}h1v1h-1z`);
       }
-    }
-  }
-  return { lado: modulos + MARGEN * 2, trazo: cuadrados.join('') };
+    }),
+  );
+  return { lado: modulos.length + MARGEN_QR * 2, trazo: cuadrados.join('') };
 }
 
 /**

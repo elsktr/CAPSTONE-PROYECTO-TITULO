@@ -188,6 +188,8 @@ La pantalla "Etiquetas de prendas", que se abre desde la ficha de una prenda (en
 
 El QR contiene el SKU. Al escanearlo, la app identifica la talla y el color exactos de la prenda para buscarla, ingresarla o darla de baja.
 
+**En JPG.** "Descargar en JPG" guarda la etiqueta de la prenda abierta como imagen: el QR y, debajo, el SKU, el producto, la talla y el color. El archivo se llama `RS-0007.jpg`. En la lista, "Descargar N en JPG (.zip)" baja todas las etiquetas visibles (se pueden filtrar antes) en un ZIP, con un JPG por SKU. En la app instalada en el teléfono, el archivo se ofrece por el menú de compartir para guardarlo o enviarlo.
+
 ## Dos direcciones distintas de la app en el navegador
 
 - http://localhost:8080 es la app de Docker: usa el backend y la base de datos reales.

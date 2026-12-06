@@ -15,11 +15,13 @@ import {
 } from '@ionic/angular';
 import type { VarianteStock } from '@rockstar/contracts';
 import { addIcons } from 'ionicons';
-import { printOutline } from 'ionicons/icons';
+import { downloadOutline, printOutline } from 'ionicons/icons';
 import { firstValueFrom } from 'rxjs';
 
 import { mensajeDeError } from '../../core/api/errores';
 import { CodigoQrComponent } from '../../shared/codigo-qr.component';
+import { DescargasService } from '../../shared/descargas.service';
+import { ContenidoEtiqueta, bytesDe, etiquetaJpg, nombreDeArchivo, zipSinCompresion } from '../../shared/etiqueta-jpg';
 import { existenciaEn, valorDeEvento } from '../../shared/formato';
 import { ImpresionService } from '../../shared/impresion.service';
 import { InventarioApi } from '../inventario/inventario.api';
@@ -43,6 +45,11 @@ export function filtrarVariantes(variantes: VarianteStock[], texto: string): Var
       (campo) => campo.toLowerCase().includes(consulta),
     ),
   );
+}
+
+/** Lo que lleva la etiqueta de una prenda: su SKU en el código, el producto y su talla y color. */
+export function contenidoDe(variante: VarianteStock): ContenidoEtiqueta {
+  return { codigo: variante.sku, lineas: [variante.producto, `Talla ${variante.talla} · ${variante.color}`] };
 }
 
 /**
@@ -118,6 +125,12 @@ export function filtrarVariantes(variantes: VarianteStock[], texto: string): Var
           } @else {
             <p class="rs-ayuda">Para imprimir las etiquetas, abre esta pantalla desde el computador.</p>
           }
+          @if (descargas.disponible) {
+            <ion-button expand="block" fill="outline" [disabled]="descargando()" (click)="descargarElegida()">
+              <ion-icon slot="start" name="download-outline" aria-hidden="true"></ion-icon>
+              {{ descargando() ? 'Generando…' : 'Descargar en JPG' }}
+            </ion-button>
+          }
           <ion-button expand="block" fill="clear" (click)="skuElegido.set(null)">Ver todas las prendas</ion-button>
         </div>
       } @else {
@@ -131,6 +144,14 @@ export function filtrarVariantes(variantes: VarianteStock[], texto: string): Var
             <ion-button expand="block" fill="outline" (click)="imprimirVisibles()">
               <ion-icon slot="start" name="print-outline" aria-hidden="true"></ion-icon>
               Imprimir {{ visibles().length === 1 ? '1 etiqueta' : visibles().length + ' etiquetas' }}
+            </ion-button>
+          </div>
+        }
+        @if (descargas.disponible && visibles().length > 0) {
+          <div class="rs-acciones">
+            <ion-button expand="block" fill="outline" [disabled]="descargando()" (click)="descargarVisibles()">
+              <ion-icon slot="start" name="download-outline" aria-hidden="true"></ion-icon>
+              {{ descargando() ? 'Generando…' : visibles().length === 1 ? 'Descargar en JPG' : 'Descargar ' + visibles().length + ' en JPG (.zip)' }}
             </ion-button>
           </div>
         }
@@ -224,6 +245,7 @@ export function filtrarVariantes(variantes: VarianteStock[], texto: string): Var
 export class EtiquetasPage {
   private readonly api = inject(InventarioApi);
   protected readonly impresion = inject(ImpresionService);
+  protected readonly descargas = inject(DescargasService);
 
   /** SKU pedido en la dirección (`/etiquetas?sku=RS-0004`), para abrir directo su etiqueta. */
   readonly sku = input<string>();
@@ -233,6 +255,7 @@ export class EtiquetasPage {
   readonly filtro = signal('');
   readonly cargando = signal(false);
   readonly mensaje = signal<string | null>(null);
+  readonly descargando = signal(false);
 
   readonly visibles = computed(() => filtrarVariantes(this.variantes(), this.filtro()));
 
@@ -255,7 +278,7 @@ export class EtiquetasPage {
   protected readonly unidades = unidadesDe;
 
   constructor() {
-    addIcons({ printOutline });
+    addIcons({ downloadOutline, printOutline });
   }
 
   /** Ionic lo llama cada vez que se entra a la pantalla, de modo que el stock mostrado esté al día. */
@@ -291,6 +314,50 @@ export class EtiquetasPage {
 
   imprimirVisibles(): void {
     this.imprimir(this.hoja());
+  }
+
+  /** La etiqueta de la prenda elegida, como imagen JPG. */
+  async descargarElegida(): Promise<void> {
+    const variante = this.elegida();
+    if (variante) {
+      await this.descargar(async () => ({ archivo: await etiquetaJpg(contenidoDe(variante)), nombre: nombreDeArchivo(variante.sku, 'jpg') }));
+    }
+  }
+
+  /** Las etiquetas visibles, un JPG por SKU; varias van juntas en un ZIP para bajarlas de una vez. */
+  async descargarVisibles(): Promise<void> {
+    const variantes = this.visibles();
+    if (variantes.length === 1) {
+      this.skuElegido.set(variantes[0]!.sku);
+      return this.descargarElegida();
+    }
+    await this.descargar(async () => {
+      const archivos = [];
+      for (const variante of variantes) {
+        const imagen = await etiquetaJpg(contenidoDe(variante));
+        archivos.push({ nombre: nombreDeArchivo(variante.sku, 'jpg'), datos: await bytesDe(imagen) });
+      }
+      return { archivo: zipSinCompresion(archivos), nombre: 'etiquetas-prendas.zip' };
+    });
+  }
+
+  private async descargar(generar: () => Promise<{ archivo: Blob; nombre: string }>): Promise<void> {
+    if (this.descargando()) {
+      return;
+    }
+    this.descargando.set(true);
+    this.mensaje.set(null);
+    try {
+      const { archivo, nombre } = await generar();
+      await this.descargas.guardar(archivo, nombre);
+    } catch (error) {
+      // Cerrar el menú de compartir sin elegir nada no es un error.
+      if (!(error instanceof DOMException && error.name === 'AbortError')) {
+        this.mensaje.set(error instanceof Error ? error.message : 'No se pudo generar la imagen.');
+      }
+    } finally {
+      this.descargando.set(false);
+    }
   }
 
   private imprimir(referencia: ElementRef<HTMLElement> | undefined): void {
