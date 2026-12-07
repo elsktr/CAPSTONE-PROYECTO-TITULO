@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import * as api from './api';
+import { baseApi } from './servidor';
 
 const mockFetch = vi.fn();
 global.fetch = mockFetch;
@@ -251,5 +252,61 @@ describe('api client', () => {
       expect(api.getImageUrl({ imagenUrl: null })).toBeNull();
       expect(api.getImageUrl({ imagenUrl: '   ' })).toBeNull();
     });
+  });
+});
+
+describe('sesion del vendedor', () => {
+  const respuesta = (status: number, cuerpo: unknown = {}) =>
+    ({ ok: status < 400, status, text: async () => JSON.stringify(cuerpo), json: async () => cuerpo }) as Response;
+  const tokenDe = (llamada: unknown[]) => new Headers((llamada[1] as RequestInit).headers).get('Authorization');
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    api.registrarRenovacion(null);
+  });
+
+  it('con el acceso vencido lo renueva y repite la llamada con el nuevo', async () => {
+    const renovar = vi.fn().mockResolvedValue('nuevo');
+    api.registrarRenovacion(renovar);
+    mockFetch.mockResolvedValueOnce(respuesta(401, { codigo: 'SESION_INVALIDA' })).mockResolvedValueOnce(respuesta(200, { sku: 'RS-0001' }));
+
+    const variante = await api.buscarPorCodigo('vencido', 'RS-0001');
+
+    expect(variante).toEqual({ sku: 'RS-0001' });
+    expect(renovar).toHaveBeenCalledTimes(1);
+    expect(mockFetch.mock.calls.map(tokenDe)).toEqual(['Bearer vencido', 'Bearer nuevo']);
+  });
+
+  it('renueva una sola vez aunque varias llamadas encuentren el acceso vencido a la vez', async () => {
+    let terminar: (token: string) => void = () => undefined;
+    const renovar = vi.fn(() => new Promise<string>((listo) => (terminar = listo)));
+    api.registrarRenovacion(renovar);
+    mockFetch.mockImplementation(async (_url: string, init: RequestInit) =>
+      new Headers(init.headers).get('Authorization') === 'Bearer nuevo' ? respuesta(200, []) : respuesta(401),
+    );
+
+    const llamadas = Promise.all([api.getVentasPos('vencido'), api.buscarPorCodigo('vencido', 'RS-0001')]);
+    await vi.waitFor(() => expect(renovar).toHaveBeenCalled());
+    terminar('nuevo');
+    await llamadas;
+
+    expect(renovar).toHaveBeenCalledTimes(1);
+  });
+
+  it('si ya no se puede renovar, la llamada falla con sesion no valida', async () => {
+    api.registrarRenovacion(vi.fn().mockResolvedValue(null));
+    mockFetch.mockResolvedValue(respuesta(401, { codigo: 'SESION_INVALIDA', mensaje: 'Sesión no válida.' }));
+
+    await expect(api.buscarPorCodigo('vencido', 'RS-0001')).rejects.toMatchObject({ status: 401, codigo: 'SESION_INVALIDA' });
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('renueva contra el servidor de la app, no contra una ruta relativa', async () => {
+    mockFetch.mockResolvedValueOnce(respuesta(200, { accessToken: 'a', refreshToken: 'r' }));
+
+    await api.renovarSesion('r0');
+
+    expect(mockFetch.mock.calls[0]![0]).toBe(`${baseApi()}/usuarios/auth/refresh`);
+    expect(JSON.parse((mockFetch.mock.calls[0]![1] as RequestInit).body as string)).toEqual({ refreshToken: 'r0' });
   });
 });

@@ -7,7 +7,14 @@ import { firstValueFrom } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { mockInterceptor } from '../mock/mock.interceptor';
 import { servidorInterceptor } from './servidor.interceptor';
-import { ServidorService, normalizarDireccion } from './servidor.service';
+import { ServidorService, esperaDePrueba, normalizarDireccion } from './servidor.service';
+
+describe('esperaDePrueba', () => {
+  it('espera hasta 90 segundos a un servidor en la nube, que puede estar despertando, y 6 a uno de la red', () => {
+    expect(esperaDePrueba('https://rockstar-api-0mvl.onrender.com')).toBe(90_000);
+    expect(esperaDePrueba('http://192.168.1.20:3000')).toBe(6000);
+  });
+});
 
 describe('normalizarDireccion', () => {
   it('agrega el protocolo cuando solo se escribe el equipo y el puerto', () => {

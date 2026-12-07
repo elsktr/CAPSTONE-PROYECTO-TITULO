@@ -1,11 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { baseApi, elegirServidor, equipoDe, faltaServidor, normalizarServidor, probarServidor, servidorActual } from './servidor';
+import { baseApi, elegirServidor, equipoDe, esperaDePrueba, faltaServidor, normalizarServidor, probarServidor, servidorActual } from './servidor';
 
 describe('servidor del backend', () => {
   afterEach(() => {
     localStorage.clear();
     vi.unstubAllGlobals();
+  });
+
+  it('espera hasta 90 segundos a un servidor en la nube, que puede estar despertando, y 6 a uno de la red', () => {
+    expect(esperaDePrueba('https://rockstar-api-0mvl.onrender.com')).toBe(90_000);
+    expect(esperaDePrueba('http://192.168.1.20:3000')).toBe(6000);
   });
 
   it('con solo la IP usa el puerto de la API', () => {

@@ -5,6 +5,21 @@ import { environment } from '../../../environments/environment';
 
 const CLAVE = 'servidor';
 const ESPERA_PRUEBA_MS = 6000;
+/**
+ * Un servidor en la nube (`https`, como el de Render en su plan gratis) se duerme tras un
+ * rato sin visitas y tarda cerca de un minuto en despertar: se le espera más que a uno de la red.
+ */
+const ESPERA_NUBE_MS = 90_000;
+
+/** Si la dirección es la de un servidor en internet y no la de un equipo de la red local. */
+export function esServidorEnLaNube(direccion: string): boolean {
+  return /^https:\/\//i.test(direccion.trim());
+}
+
+/** Cuánto esperar la respuesta del servidor antes de darlo por desconectado. */
+export function esperaDePrueba(direccion: string): number {
+  return esServidorEnLaNube(direccion) ? ESPERA_NUBE_MS : ESPERA_PRUEBA_MS;
+}
 /** Puerto de la API cuando se escribe solo la IP del equipo. */
 export const PUERTO_API = 3000;
 
@@ -92,7 +107,7 @@ export class ServidorService {
   /** Verifica que en esa dirección responde el backend de Rockstar. */
   async probar(direccion: string): Promise<boolean> {
     const limite = new AbortController();
-    const temporizador = setTimeout(() => limite.abort(), ESPERA_PRUEBA_MS);
+    const temporizador = setTimeout(() => limite.abort(), esperaDePrueba(direccion));
     try {
       const respuesta = await fetch(`${direccion}/api/v1/salud`, { signal: limite.signal });
       return respuesta.ok && ((await respuesta.json()) as { estado?: unknown }).estado === 'ok';

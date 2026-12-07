@@ -5,6 +5,7 @@ import { serverOutline } from 'ionicons/icons';
 import {
   elegirServidor,
   equipoDe,
+  esServidorEnLaNube,
   faltaServidor,
   normalizarServidor,
   probarServidor,
@@ -14,6 +15,11 @@ import {
 import { guardarConfigMaquina, leerConfigMaquina } from '../lib/terminal';
 
 const PUERTO_MAQUINA = 8090;
+
+/** Un servidor en la nube dormido tarda cerca de un minuto en contestar la primera vez. */
+const DESPERTANDO = { ok: true, texto: 'Despertando el servidor en la nube: puede tardar hasta un minuto la primera vez…' };
+/** Si el servidor en la nube no contesta en este tiempo, se avisa que se le está esperando. */
+const AVISO_ESPERA_MS = 2000;
 
 /**
  * La máquina de cobro corre en el mismo equipo que el servidor. Si sigue con la dirección
@@ -54,11 +60,15 @@ const ServidorApp: React.FC<Props> = ({ onConectado }) => {
       return;
     }
     let vigente = true;
+    const aviso = esServidorEnLaNube(servidorActual()) ? setTimeout(() => vigente && setAviso(DESPERTANDO), AVISO_ESPERA_MS) : undefined;
     void probarServidor(servidorActual()).then((ok) => {
+      clearTimeout(aviso);
       if (!vigente) return;
       setProbando(false);
       onConectado(ok);
-      if (!ok) {
+      if (ok) {
+        setAviso((actual) => (actual === DESPERTANDO ? { ok: true, texto: 'Conectado al servidor.' } : actual));
+      } else {
         setEditando(true);
         setAviso({
           ok: false,
@@ -68,6 +78,7 @@ const ServidorApp: React.FC<Props> = ({ onConectado }) => {
     });
     return () => {
       vigente = false;
+      clearTimeout(aviso);
     };
     // Solo al montar: después, cada cambio se prueba al guardarlo.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -75,6 +86,7 @@ const ServidorApp: React.FC<Props> = ({ onConectado }) => {
 
   const probar = async () => {
     setProbando(true);
+    if (esServidorEnLaNube(servidorActual())) setAviso(DESPERTANDO);
     const ok = await probarServidor(servidorActual());
     setProbando(false);
     onConectado(ok);
@@ -94,6 +106,7 @@ const ServidorApp: React.FC<Props> = ({ onConectado }) => {
     }
     setTexto(direccion);
     setProbando(true);
+    if (esServidorEnLaNube(direccion)) setAviso(DESPERTANDO);
     const ok = await probarServidor(direccion);
     setProbando(false);
     if (!ok) {

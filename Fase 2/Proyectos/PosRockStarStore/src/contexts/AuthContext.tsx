@@ -1,5 +1,5 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
-import { Sesion } from '../lib/api';
+import { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
+import { Sesion, registrarRenovacion, renovarSesion } from '../lib/api';
 
 const VENDEDOR_KEY = 'pos_vendedor';
 const CLIENTE_KEY = 'pos_cliente';
@@ -15,7 +15,12 @@ interface AuthContextType {
   loginCliente: (email: string, password: string) => Promise<void>;
   logout: () => void;
   setCliente: (sesion: Sesion | null) => void;
+  /** Por qué se cerró la sesión sin que el vendedor saliera, para mostrarlo al volver a entrar. */
+  avisoSesion: string | null;
+  limpiarAvisoSesion: () => void;
 }
+
+const SESION_VENCIDA = 'Tu sesión venció. Vuelve a ingresar para seguir vendiendo.';
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
@@ -40,15 +45,10 @@ function guardarSesion(key: string, expKey: string, sesion: Sesion, ttlMs: numbe
   localStorage.setItem(expKey, String(Date.now() + ttlMs));
 }
 
+/** Renueva el acceso contra el servidor de la app (en la app instalada no hay mismo origen). */
 async function intentarRenovar(sesion: Sesion): Promise<Sesion> {
   try {
-    const res = await fetch('/api/v1/usuarios/auth/refresh', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refreshToken: sesion.refreshToken }),
-    });
-    if (!res.ok) return sesion;
-    const nueva = (await res.json()) as Sesion;
+    const nueva = await renovarSesion(sesion.refreshToken);
     return nueva.accessToken ? nueva : sesion;
   } catch {
     return sesion;
@@ -58,6 +58,36 @@ async function intentarRenovar(sesion: Sesion): Promise<Sesion> {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [vendedor, setVendedor] = useState<Sesion | null>(() => leerSesion(VENDEDOR_KEY, VENDEDOR_EXP_KEY));
   const [cliente, setCliente] = useState<Sesion | null>(() => leerSesion(CLIENTE_KEY, CLIENTE_EXP_KEY));
+  const [avisoSesion, setAvisoSesion] = useState<string | null>(null);
+  const vendedorRef = useRef(vendedor);
+  vendedorRef.current = vendedor;
+
+  /**
+   * El acceso del vendedor dura 15 minutos y la jornada, horas: cuando una llamada lo
+   * encuentra vencido, se renueva con el token de renovación. Si eso tampoco sirve (por
+   * ejemplo, el servidor cambió sus claves), se cierra la sesión y se pide entrar de nuevo.
+   */
+  useEffect(() => {
+    registrarRenovacion(async () => {
+      const actual = vendedorRef.current;
+      if (!actual?.refreshToken) return null;
+      try {
+        const nueva = await renovarSesion(actual.refreshToken);
+        const exp = Number(localStorage.getItem(VENDEDOR_EXP_KEY) || '0');
+        guardarSesion(VENDEDOR_KEY, VENDEDOR_EXP_KEY, nueva, Math.max(exp - Date.now(), 0) || JORNADA_MS);
+        vendedorRef.current = nueva;
+        setVendedor(nueva);
+        return nueva.accessToken;
+      } catch {
+        vendedorRef.current = null;
+        setVendedor(null);
+        setCliente(null);
+        setAvisoSesion(SESION_VENCIDA);
+        return null;
+      }
+    });
+    return () => registrarRenovacion(null);
+  }, []);
 
   useEffect(() => {
     if (vendedor) {
@@ -125,7 +155,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ vendedor, cliente, loginVendedor, loginCliente, logout, setCliente }}>
+    <AuthContext.Provider
+      value={{ vendedor, cliente, loginVendedor, loginCliente, logout, setCliente, avisoSesion, limpiarAvisoSesion: () => setAvisoSesion(null) }}
+    >
       {children}
     </AuthContext.Provider>
   );

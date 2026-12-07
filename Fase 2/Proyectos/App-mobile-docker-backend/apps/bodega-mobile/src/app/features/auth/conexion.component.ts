@@ -3,10 +3,14 @@ import { IonButton, IonIcon, IonInput, IonSegment, IonSegmentButton } from '@ion
 import { addIcons } from 'ionicons';
 import { serverOutline } from 'ionicons/icons';
 
-import { ServidorService, normalizarDireccion } from '../../core/api/servidor.service';
+import { ServidorService, esServidorEnLaNube, normalizarDireccion } from '../../core/api/servidor.service';
 import { valorDeEvento } from '../../shared/formato';
 
 type Modo = 'SERVIDOR' | 'DEMO';
+
+const DESPERTANDO = 'Despertando el servidor en la nube: puede tardar hasta un minuto la primera vez…';
+/** Si el servidor en la nube no contesta en este tiempo, se avisa que se le está esperando. */
+const AVISO_ESPERA_MS = 2000;
 
 /**
  * Elección de a qué se conecta la app: al servidor de la tienda o al modo demostración,
@@ -148,13 +152,27 @@ export class ConexionComponent implements OnInit {
       return;
     }
     const direccion = this.servidor.direccion();
-    if (!(await this.servidor.probar(direccion))) {
-      this.abrir();
-      this.informar(
-        `El servidor ${direccion.replace(/^https?:\/\//, '')} no responde. Si cambiaste de red, escribe la IP actual del equipo servidor.`,
-        false,
-      );
+    // Un servidor en la nube dormido tarda en despertar: si no contesta enseguida, se avisa
+    // que se está esperando, en vez de dejar la pantalla quieta.
+    const aviso = esServidorEnLaNube(direccion)
+      ? setTimeout(() => {
+          this.abrir();
+          this.informar(DESPERTANDO, true);
+        }, AVISO_ESPERA_MS)
+      : undefined;
+    const responde = await this.servidor.probar(direccion);
+    clearTimeout(aviso);
+    if (responde) {
+      if (this.mensaje() === DESPERTANDO) {
+        this.abierto.set(false);
+      }
+      return;
     }
+    this.abrir();
+    this.informar(
+      `El servidor ${direccion.replace(/^https?:\/\//, '')} no responde. Si cambiaste de red, escribe la IP actual del equipo servidor.`,
+      false,
+    );
   }
 
   abrir(): void {
@@ -181,6 +199,9 @@ export class ConexionComponent implements OnInit {
       return false;
     }
     this.ocupado.set(true);
+    if (esServidorEnLaNube(direccion)) {
+      this.informar(DESPERTANDO, true);
+    }
     try {
       const responde = await this.servidor.probar(direccion);
       this.informar(

@@ -69,7 +69,7 @@ function clasificarError(mensaje: string): { texto: string; muestraOlvide: boole
 }
 
 const Login: React.FC = () => {
-  const { loginVendedor } = useAuth();
+  const { loginVendedor, avisoSesion, limpiarAvisoSesion } = useAuth();
   const navigate = useNavigate();
   const [email, setEmail] = useState('vendedor@rockstar.cl');
   const [password, setPassword] = useState('');
@@ -101,6 +101,7 @@ const Login: React.FC = () => {
     setError(null);
     try {
       await loginVendedor(email.trim(), password, rememberMe);
+      limpiarAvisoSesion();
       navigate('/pos', { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al iniciar sesión');
@@ -221,6 +222,15 @@ const Login: React.FC = () => {
               />
               <label htmlFor="login-remember">Recordarme</label>
             </div>
+
+            {avisoSesion && !errorInfo && (
+              <div className="login-error-box anim-fade-in" role="status" data-testid="aviso-sesion">
+                <p style={{ display: 'flex', gap: 8, alignItems: 'flex-start', margin: 0 }}>
+                  <IonIcon icon={alertCircleOutline} color="warning" style={{ fontSize: 20, flexShrink: 0 }} aria-hidden="true" />
+                  <span>{avisoSesion}</span>
+                </p>
+              </div>
+            )}
 
             {errorInfo && (
               <div className="login-error-box anim-fade-in" role="alert" data-testid="login-error">

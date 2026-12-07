@@ -116,6 +116,47 @@ export interface VarianteGestion {
   disponible: number;
 }
 
+/**
+ * Qué hace la app cuando el acceso del vendedor venció: lo renueva y devuelve el nuevo, o
+ * cierra la sesión y devuelve `null` si ya no se puede. Lo registra `AuthContext`.
+ */
+export type RenovarAcceso = () => Promise<string | null>;
+
+let renovarAcceso: RenovarAcceso | null = null;
+let renovacionEnCurso: Promise<string | null> | null = null;
+
+export function registrarRenovacion(renovar: RenovarAcceso | null): void {
+  renovarAcceso = renovar;
+}
+
+/**
+ * fetch con el token del vendedor. El acceso dura poco (15 minutos): si la API responde 401,
+ * se renueva una sola vez, aunque fallen varias llamadas a la vez, y se repite la llamada con
+ * el acceso nuevo. Si no se puede renovar, la respuesta 401 sigue su curso.
+ */
+export async function fetchConSesion(url: string, init: RequestInit = {}): Promise<Response> {
+  const res = await fetch(url, init);
+  if (res.status !== 401 || !renovarAcceso || !new Headers(init.headers).has('Authorization')) return res;
+  renovacionEnCurso ??= renovarAcceso().finally(() => {
+    renovacionEnCurso = null;
+  });
+  const nuevo = await renovacionEnCurso;
+  if (!nuevo) return res;
+  const headers = new Headers(init.headers);
+  headers.set('Authorization', `Bearer ${nuevo}`);
+  return fetch(url, { ...init, headers });
+}
+
+/** POST /usuarios/auth/refresh: un acceso nuevo a partir del token de renovación. */
+export async function renovarSesion(refreshToken: string): Promise<Sesion> {
+  const res = await fetch(`${baseApi()}/usuarios/auth/refresh`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ refreshToken }),
+  });
+  return (await leerJson(res)) as Sesion;
+}
+
 /** GET /salud: el backend responde { estado: 'ok' }. */
 export async function salud(): Promise<boolean> {
   const res = await fetch(`${baseApi()}/salud`);
@@ -145,7 +186,7 @@ export async function getCatalogo(): Promise<ArticuloCatalogo[]> {
  * VENDEDOR, BODEGA o GERENTE. Estos son los productos de las pruebas.
  */
 export async function getProductos(accessToken: string): Promise<VarianteGestion[]> {
-  const res = await fetch(`${baseApi()}/inventario/productos`, {
+  const res = await fetchConSesion(`${baseApi()}/inventario/productos`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   return (await leerJson(res)) as VarianteGestion[];
@@ -156,7 +197,7 @@ export async function buscarVariantes(
   accessToken: string,
   q: string,
 ): Promise<VarianteGestion[]> {
-  const res = await fetch(`${baseApi()}/inventario/variantes?q=${encodeURIComponent(q)}`, {
+  const res = await fetchConSesion(`${baseApi()}/inventario/variantes?q=${encodeURIComponent(q)}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   return (await leerJson(res)) as VarianteGestion[];
@@ -178,7 +219,7 @@ export interface VarianteEscaneada {
  * codigo de barras de la etiqueta o el SKU que lleva su QR. Responde 404 si no existe.
  */
 export async function buscarPorCodigo(accessToken: string, codigo: string): Promise<VarianteEscaneada> {
-  const res = await fetch(`${baseApi()}/inventario/variantes/por-codigo/${encodeURIComponent(codigo)}`, {
+  const res = await fetchConSesion(`${baseApi()}/inventario/variantes/por-codigo/${encodeURIComponent(codigo)}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   return (await leerJson(res)) as VarianteEscaneada;
@@ -255,7 +296,7 @@ export interface ComprobantePos {
 
 /** POST /ventas/pos (VENDEDOR): registra la venta, descuenta stock y devuelve el comprobante. */
 export async function registrarVentaPos(accessToken: string, datos: VentaPosRequest): Promise<ComprobantePos> {
-  const res = await fetch(`${baseApi()}/ventas/pos`, {
+  const res = await fetchConSesion(`${baseApi()}/ventas/pos`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -268,7 +309,7 @@ export async function registrarVentaPos(accessToken: string, datos: VentaPosRequ
 
 /** GET /ventas/pos: ventas POS del dia del vendedor, de la mas reciente a la mas antigua. */
 export async function getVentasPos(accessToken: string): Promise<ComprobantePos[]> {
-  const res = await fetch(`${baseApi()}/ventas/pos`, {
+  const res = await fetchConSesion(`${baseApi()}/ventas/pos`, {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   return (await leerJson(res)) as ComprobantePos[];
@@ -319,13 +360,13 @@ export interface CierreCaja {
 }
 
 export async function getCajaAbierta(accessToken: string): Promise<CajaAbierta> {
-  const res = await fetch(`${baseApi()}/ventas/pos/caja`, { headers: { Authorization: `Bearer ${accessToken}` } });
+  const res = await fetchConSesion(`${baseApi()}/ventas/pos/caja`, { headers: { Authorization: `Bearer ${accessToken}` } });
   return (await leerJson(res)) as CajaAbierta;
 }
 
 /** POST /ventas/pos/cierres: cierra la caja; reenviar la misma clave responde el mismo cierre. */
 export async function cerrarCaja(accessToken: string, datos: CierreCajaRequest): Promise<CierreCaja> {
-  const res = await fetch(`${baseApi()}/ventas/pos/cierres`, {
+  const res = await fetchConSesion(`${baseApi()}/ventas/pos/cierres`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
     body: JSON.stringify(datos),
@@ -360,7 +401,7 @@ export interface CobroPoint {
 }
 
 async function pedirPoint<T>(accessToken: string, metodo: 'GET' | 'POST', ruta: string, cuerpo?: unknown): Promise<T> {
-  const res = await fetch(`${baseApi()}/pagos/point${ruta}`, {
+  const res = await fetchConSesion(`${baseApi()}/pagos/point${ruta}`, {
     method: metodo,
     headers: {
       Authorization: `Bearer ${accessToken}`,

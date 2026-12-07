@@ -60,8 +60,21 @@ export function faltaServidor(): boolean {
   return esAppInstalada && servidorElegido() === '' && !import.meta.env.VITE_API_URL;
 }
 
+/** Si la dirección es la de un servidor en internet (`https`) y no la de un equipo de la red local. */
+export function esServidorEnLaNube(direccion: string): boolean {
+  return /^https:\/\//i.test(direccion.trim());
+}
+
+/**
+ * Cuánto esperar la respuesta antes de dar el servidor por desconectado. Uno en la nube, como
+ * el de Render en su plan gratis, se duerme sin visitas y tarda cerca de un minuto en despertar.
+ */
+export function esperaDePrueba(direccion: string): number {
+  return esServidorEnLaNube(direccion) ? 90_000 : 6000;
+}
+
 /** Comprueba que en esa dirección (`http://equipo:puerto`) responde el backend de Rockstar. */
-export async function probarServidor(direccion: string, esperaMs = 6000): Promise<boolean> {
+export async function probarServidor(direccion: string, esperaMs = esperaDePrueba(direccion)): Promise<boolean> {
   const limite = new AbortController();
   const temporizador = setTimeout(() => limite.abort(), esperaMs);
   try {
